@@ -22,7 +22,7 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { productId, qty, direction } = body;
+    const { productId, qty, direction, fromStoreId, toStoreId } = body;
     const amount = Number(qty);
 
     if (!productId) {
@@ -42,12 +42,22 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }
 
-    const toShop = direction !== "TO_WAREHOUSE";
-
     const result = await prisma.$transaction(async (tx) => {
       const locations = await ensureCompanyLocations(tx, product.companyId as string);
-      const source = toShop ? locations.warehouse : locations.shop;
-      const destination = toShop ? locations.shop : locations.warehouse;
+      const allLocations = [...locations.shops, ...locations.warehouses];
+      let source = allLocations.find((location) => location.id === fromStoreId);
+      let destination = allLocations.find((location) => location.id === toStoreId);
+      if (!fromStoreId && !toStoreId) {
+        const toShop = direction !== "TO_WAREHOUSE";
+        source = toShop ? locations.warehouse : locations.shop;
+        destination = toShop ? locations.shop : locations.warehouse;
+      }
+      if (!source || !destination) {
+        throw new Error("Choose the locations to move between");
+      }
+      if (source.id === destination.id) {
+        throw new Error("Choose two different locations");
+      }
       const available = await locationQty(tx, product.id, source.id);
       const transfer = transferQuantity(available, amount);
       if ("error" in transfer) {
@@ -83,7 +93,7 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("Stock transfer error:", error);
     const message = error instanceof Error ? error.message : "Failed to transfer stock";
-    const clientError = /Not enough|Quantity|Insufficient/.test(message);
+    const clientError = /Not enough|Quantity|Insufficient|Choose/.test(message);
     return NextResponse.json(
       { error: clientError ? message : "Failed to transfer stock" },
       { status: clientError ? 400 : 500 }

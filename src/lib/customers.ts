@@ -83,9 +83,15 @@ export async function saveCustomer(
 }
 
 export async function ensureShopSms(prisma: Db, companyId: string) {
-  const shop = await prisma.store.findFirst({
-    where: { companyId, kind: "STORE" },
-  });
+  const shop =
+    (await prisma.store.findFirst({
+      where: { companyId, kind: "STORE", smsProvider: { not: null } },
+      orderBy: { createdAt: "asc" },
+    })) ||
+    (await prisma.store.findFirst({
+      where: { companyId, kind: "STORE" },
+      orderBy: { createdAt: "asc" },
+    }));
   if (!shop) return null;
   if (shop.smsProvider) return shop;
   return prisma.store.update({

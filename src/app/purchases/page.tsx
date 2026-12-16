@@ -41,6 +41,8 @@ export default function PurchasesPage() {
     notes: "",
   });
   const [currency, setCurrency] = useState("GHS");
+  const [warehouses, setWarehouses] = useState<{ id: string; name: string }[]>([]);
+  const [warehouseId, setWarehouseId] = useState("");
 
   const isAdmin = session?.user?.role?.name === "admin";
   const isManager = session?.user?.role?.name === "manager";
@@ -68,10 +70,11 @@ export default function PurchasesPage() {
 
   const fetchData = async () => {
     try {
-      const [purchasesRes, suppliersRes, productsRes] = await Promise.all([
+      const [purchasesRes, suppliersRes, productsRes, locationsRes] = await Promise.all([
         fetch("/api/purchases"),
         fetch("/api/suppliers"),
         fetch("/api/products"),
+        fetch("/api/locations"),
       ]);
 
       if (purchasesRes.ok) {
@@ -82,6 +85,13 @@ export default function PurchasesPage() {
       if (suppliersRes.ok) {
         const data = await suppliersRes.json();
         setSuppliers(data);
+      }
+
+      if (locationsRes.ok) {
+        const data = await locationsRes.json();
+        const rows = data.warehouses || [];
+        setWarehouses(rows);
+        setWarehouseId((current) => current || rows[0]?.id || "");
       }
 
       if (productsRes.ok) {
@@ -152,7 +162,7 @@ export default function PurchasesPage() {
       const response = await fetch(`/api/purchases/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "COMPLETED" }),
+        body: JSON.stringify({ status: "COMPLETED", warehouseId }),
       });
 
       if (response.ok) {
@@ -220,10 +230,26 @@ export default function PurchasesPage() {
             <p className="text-sm text-gray-500 mt-1">Record a delivery. The pieces land in the warehouse, then you move them to the shop from Stock.</p>
           </div>
           {canCreate && (
-            <button onClick={openCreateModal} className="btn btn-primary flex items-center gap-2">
-              <Plus className="w-4 h-4" />
-              New Purchase
-            </button>
+            <div className="flex items-center gap-2">
+              {warehouses.length > 0 && (
+                <label className="text-sm text-gray-600">
+                  Receive into
+                  <select
+                    className="input ml-2 h-10 w-auto"
+                    value={warehouseId}
+                    onChange={(event) => setWarehouseId(event.target.value)}
+                  >
+                    {warehouses.map((warehouse) => (
+                      <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <button onClick={openCreateModal} className="btn btn-primary flex items-center gap-2">
+                <Plus className="w-4 h-4" />
+                New Purchase
+              </button>
+            </div>
           )}
         </div>
       </header>
@@ -278,7 +304,7 @@ export default function PurchasesPage() {
                                 onClick={() => confirmPurchase(purchase.id)}
                                 className="text-green-600 hover:text-green-800 text-sm"
                               >
-                                Confirm
+                                Receive
                               </button>
                             )}
                             <button
@@ -473,7 +499,7 @@ export default function PurchasesPage() {
                   <div>
                     <p className="text-sm text-gray-500">Status</p>
                     {selectedPurchase.status === "PENDING" && (
-                      <p className="text-xs text-gray-500 mt-1">Completing this purchase receives the goods into the warehouse.</p>
+                      <p className="text-xs text-gray-500 mt-1">Receiving puts these goods into the warehouse you choose.</p>
                     )}
                     <span className={`inline-block px-2 py-1 rounded-full text-xs ${
                       selectedPurchase.status === "COMPLETED"

@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { checkoutTotals } from "@/lib/checkout";
 import { ensureCustomerColumns, normalizePhone, receiptText, saveCustomer, textCustomer } from "@/lib/customers";
-import { changeLocationStock, ensureCompanyLocations, locationQty } from "@/lib/locations";
+import { changeLocationStock, ensureCompanyLocations, locationQty, pickLocation } from "@/lib/locations";
 
 // POST /api/sales - Create a new sale
 export async function POST(request: Request) {
@@ -66,6 +66,9 @@ export async function POST(request: Request) {
       const locations = session.user.companyId
         ? await ensureCompanyLocations(tx, session.user.companyId)
         : null;
+      const sellingShop = locations
+        ? pickLocation(locations.shops, storeId || session.user.storeId, "STORE")
+        : null;
 
       // Sell at the catalog price and only from the cashier's company.
       for (const item of items) {
@@ -83,12 +86,12 @@ export async function POST(request: Request) {
           throw new Error(`Product not found: ${item.productId}`);
         }
 
-        const available = locations
-          ? await locationQty(tx, product.id, locations.shop.id)
+        const available = sellingShop
+          ? await locationQty(tx, product.id, sellingShop.id)
           : product.stockQty;
         if (available < item.quantity) {
           throw new Error(
-            `Insufficient shop stock for ${product.name}. On the shop floor: ${available}`
+            `Insufficient shop stock for ${product.name}. At ${sellingShop?.name || "the shop"}: ${available}`
           );
         }
 
@@ -156,7 +159,7 @@ export async function POST(request: Request) {
       const sale = await tx.sale.create({
         data: {
           userId,
-          storeId: resolvedStoreId,
+          storeId: sellingShop?.id || resolvedStoreId,
           companyId: session.user.companyId,
           customerId: customer?.id,
           subtotal,
@@ -192,10 +195,10 @@ export async function POST(request: Request) {
 
       // Update stock and create stock movements
       for (const item of pricedItems) {
-        if (locations) {
+        if (sellingShop) {
           await changeLocationStock(tx, {
             productId: item.productId,
-            storeId: locations.shop.id,
+            storeId: sellingShop.id,
             delta: -item.quantity,
             movementType: "OUT",
             movementQty: item.quantity,

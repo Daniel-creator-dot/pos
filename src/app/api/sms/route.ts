@@ -198,12 +198,19 @@ function publicSmsError(error?: string) {
 async function shopStore(companyId?: string | null, storeId?: string | null) {
   if (storeId) {
     const own = await prisma.store.findUnique({ where: { id: storeId } });
-    if (own?.kind === "STORE") return own;
+    if (own?.kind === "STORE" && own.smsProvider) return own;
   }
   if (!companyId) return null;
-  return prisma.store.findFirst({
-    where: { companyId, kind: "STORE" },
-  });
+  return (
+    (await prisma.store.findFirst({
+      where: { companyId, kind: "STORE", smsProvider: { not: null } },
+      orderBy: { createdAt: "asc" },
+    })) ||
+    prisma.store.findFirst({
+      where: { companyId, kind: "STORE" },
+      orderBy: { createdAt: "asc" },
+    })
+  );
 }
 
 // Helper function to send SMS based on provider

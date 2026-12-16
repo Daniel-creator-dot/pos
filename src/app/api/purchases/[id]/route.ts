@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import { changeLocationStock, ensureCompanyLocations } from "@/lib/locations";
+import { changeLocationStock, ensureCompanyLocations, pickLocation } from "@/lib/locations";
 
 // GET /api/purchases/[id] - Get a single purchase
 export async function GET(
@@ -94,7 +94,7 @@ export async function PUT(
     }
 
     const body = await request.json();
-    const { status } = body; // PENDING, COMPLETED, CANCELLED
+    const { status, warehouseId } = body; // PENDING, COMPLETED, CANCELLED
 
     if (status !== "PENDING" && status !== "COMPLETED" && status !== "CANCELLED") {
       return NextResponse.json(
@@ -123,15 +123,21 @@ export async function PUT(
         const locations = purchase.companyId
           ? await ensureCompanyLocations(tx, purchase.companyId)
           : null;
+        const warehouse = locations
+          ? pickLocation(locations.warehouses, warehouseId, "WAREHOUSE")
+          : null;
+        if (warehouseId && warehouse?.id !== warehouseId) {
+          throw new Error("Choose a warehouse");
+        }
         for (const item of purchase.purchaseItems) {
-          if (locations) {
+          if (warehouse) {
             await changeLocationStock(tx, {
               productId: item.productId,
-              storeId: locations.warehouse.id,
+              storeId: warehouse.id,
               delta: item.qty,
               movementType: "IN",
               movementQty: item.qty,
-              reason: "Purchase received into warehouse",
+              reason: `Purchase received into ${warehouse.name}`,
               userId: session.user.id,
               reference: purchase.id,
             });
@@ -209,11 +215,16 @@ export async function DELETE(
         const locations = purchase.companyId
           ? await ensureCompanyLocations(tx, purchase.companyId)
           : null;
+        const received = await tx.stockMovement.findMany({
+          where: { reference: purchase.id, type: "IN", storeId: { not: null } },
+        });
         for (const item of purchase.purchaseItems) {
-          if (locations) {
+          const movement = received.find((row) => row.productId === item.productId);
+          const storeId = movement?.storeId || locations?.warehouse.id;
+          if (storeId) {
             await changeLocationStock(tx, {
               productId: item.productId,
-              storeId: locations.warehouse.id,
+              storeId,
               delta: -item.qty,
               movementType: "OUT",
               movementQty: item.qty,

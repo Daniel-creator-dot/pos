@@ -2,33 +2,59 @@ import { Prisma, StockMovementType } from "@prisma/client";
 
 type Tx = Prisma.TransactionClient;
 
+export interface LocationRef {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+export function pickLocation<T extends LocationRef>(
+  locations: T[],
+  storeId?: string | null,
+  kind?: string
+) {
+  const pool = kind ? locations.filter((location) => location.kind === kind) : locations;
+  if (storeId) {
+    const match = pool.find((location) => location.id === storeId);
+    if (match) return match;
+  }
+  return pool[0] ?? null;
+}
+
 export async function ensureCompanyLocations(tx: Tx, companyId: string) {
   const stores = await tx.store.findMany({
     where: { companyId },
     orderBy: { createdAt: "asc" },
   });
 
-  let shop = stores.find((store) => store.kind === "STORE");
-  if (!shop) {
-    shop = await tx.store.create({
-      data: {
-        name: "Shop",
-        companyId,
-        kind: "STORE",
-      },
-    });
+  let shops = stores.filter((store) => store.kind === "STORE");
+  if (shops.length === 0) {
+    shops = [
+      await tx.store.create({
+        data: {
+          name: "Shop",
+          companyId,
+          kind: "STORE",
+        },
+      }),
+    ];
   }
 
-  let warehouse = stores.find((store) => store.kind === "WAREHOUSE");
-  if (!warehouse) {
-    warehouse = await tx.store.create({
-      data: {
-        name: "Warehouse",
-        companyId,
-        kind: "WAREHOUSE",
-      },
-    });
+  let warehouses = stores.filter((store) => store.kind === "WAREHOUSE");
+  if (warehouses.length === 0) {
+    warehouses = [
+      await tx.store.create({
+        data: {
+          name: "Warehouse",
+          companyId,
+          kind: "WAREHOUSE",
+        },
+      }),
+    ];
   }
+
+  const shop = shops[0];
+  const warehouse = warehouses[0];
 
   const products = await tx.product.findMany({
     where: { companyId, stockLevels: { none: {} } },
@@ -45,7 +71,7 @@ export async function ensureCompanyLocations(tx: Tx, companyId: string) {
     });
   }
 
-  return { shop, warehouse };
+  return { shop, warehouse, shops, warehouses };
 }
 
 export async function changeLocationStock(

@@ -71,7 +71,14 @@ export async function GET() {
       await ensureShopSms(prisma, session.user.companyId);
     }
     const smsStore = session.user.companyId
-      ? await prisma.store.findFirst({ where: { companyId: session.user.companyId, kind: "STORE" } })
+      ? (await prisma.store.findFirst({
+          where: { companyId: session.user.companyId, kind: "STORE", smsProvider: { not: null } },
+          orderBy: { createdAt: "asc" },
+        })) ||
+        (await prisma.store.findFirst({
+          where: { companyId: session.user.companyId, kind: "STORE" },
+          orderBy: { createdAt: "asc" },
+        }))
       : store;
 
     // Override with store data. The API key stays on the server.

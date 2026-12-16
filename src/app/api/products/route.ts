@@ -6,13 +6,19 @@ import { ensureCompanyLocations } from "@/lib/locations";
 
 function withLocations(product: {
   stockQty: number;
-  stockLevels?: { qty: number; storeId: string; store: { kind: string } }[];
+  stockLevels?: { qty: number; storeId: string; store: { id: string; name: string; kind: string } }[];
 }, locations?: { shopId: string; warehouseId: string }) {
   const levels = product.stockLevels || [];
   const shopLevels = levels.filter((level) => level.store.kind === "STORE");
   const warehouseLevels = levels.filter((level) => level.store.kind === "WAREHOUSE");
   return {
     ...product,
+    locations: levels.map((level) => ({
+      id: level.store.id,
+      name: level.store.name,
+      kind: level.store.kind,
+      qty: level.qty,
+    })),
     shopQty: sellableQty(
       product.stockQty,
       levels.map((level) => ({ qty: level.qty, kind: level.store.kind }))
@@ -51,7 +57,7 @@ export async function GET() {
       include: {
         stockLevels: {
           include: {
-            store: { select: { kind: true } },
+            store: { select: { id: true, name: true, kind: true } },
           },
         },
         category: {

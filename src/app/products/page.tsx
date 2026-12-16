@@ -28,6 +28,7 @@ interface Product {
   stockQty: number;
   shopQty?: number;
   warehouseQty?: number;
+  locations?: { id: string; name: string; kind: string; qty: number }[];
   lowStockThreshold: number;
   isActive: boolean;
   isPendingDelete?: boolean;
@@ -356,12 +357,20 @@ export default function ProductsPage() {
                     <div className="text-2xl font-bold text-slate-950">
                       {formatCurrency(product.price, currency)}
                     </div>
-                    <StockMeter
-                      label="Shop"
-                      qty={product.shopQty ?? product.stockQty}
-                      low={(product.shopQty ?? product.stockQty) <= product.lowStockThreshold}
-                    />
-                    <StockMeter label="Warehouse" qty={product.warehouseQty ?? 0} />
+                    {(product.locations && product.locations.length > 0
+                      ? product.locations
+                      : [
+                          { id: "shop", name: "Shop", kind: "STORE", qty: product.shopQty ?? product.stockQty },
+                          { id: "warehouse", name: "Warehouse", kind: "WAREHOUSE", qty: product.warehouseQty ?? 0 },
+                        ]
+                    ).map((location) => (
+                      <StockMeter
+                        key={location.id}
+                        label={location.name}
+                        qty={location.qty}
+                        low={location.kind === "STORE" && location.qty <= product.lowStockThreshold}
+                      />
+                    ))}
                   </div>
 
                   <div className="mt-3 pt-3 border-t border-gray-100 text-[10px] text-gray-400 flex flex-col gap-1">

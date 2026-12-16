@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { stockAdjustment } from "@/lib/checkout";
-import { changeLocationStock, ensureCompanyLocations, locationQty } from "@/lib/locations";
+import { changeLocationStock, ensureCompanyLocations, locationQty, pickLocation } from "@/lib/locations";
 
 // GET /api/stock - Get all stock movements
 export async function GET() {
@@ -141,10 +141,14 @@ export async function POST(request: Request) {
       }
 
       const locations = await ensureCompanyLocations(tx, companyId);
-      const targetId = storeId || locations.shop.id;
-      if (targetId !== locations.shop.id && targetId !== locations.warehouse.id) {
-        throw new Error("Choose the shop or the warehouse");
+      const allLocations = [...locations.shops, ...locations.warehouses];
+      const target = storeId
+        ? allLocations.find((location) => location.id === storeId)
+        : pickLocation(allLocations, null, type === "IN" ? "WAREHOUSE" : "STORE");
+      if (!target) {
+        throw new Error("Choose a shop or warehouse");
       }
+      const targetId = target.id;
 
       const current = await locationQty(tx, productId, targetId);
       const adjustment = stockAdjustment(current, type, Number(qty));
@@ -167,7 +171,7 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("Stock API Error:", error);
     const message = error instanceof Error ? error.message : "Failed to create stock movement";
-    const clientError = /Insufficient|Quantity|Type must|already|Choose the shop/.test(message);
+    const clientError = /Insufficient|Quantity|Type must|already|Choose a shop/.test(message);
     return NextResponse.json(
       { error: clientError ? message : "Failed to create stock movement" },
       { status: clientError ? 400 : 500 }

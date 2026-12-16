@@ -29,6 +29,7 @@ interface Product {
   stockQty: number;
   shopQty?: number;
   warehouseQty?: number;
+  locations?: { id: string; name: string; kind: string; qty: number }[];
   lowStockThreshold: number;
   category: { name: string } | null;
 }
@@ -47,6 +48,7 @@ interface Payment {
 export default function POSPage() {
   const { data: session } = useSession();
   const barcodeInputRef = useRef<HTMLInputElement>(null);
+  const previousShopRef = useRef("");
   const [products, setProducts] = useState<Product[]>([]);
   const [filteredProducts, setFilteredProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -70,6 +72,8 @@ export default function POSPage() {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [textOffers, setTextOffers] = useState(true);
+  const [shops, setShops] = useState<{ id: string; name: string }[]>([]);
+  const [sellingShopId, setSellingShopId] = useState("");
   const [shopName, setShopName] = useState("SwiftPOS");
   const [scanNotice, setScanNotice] = useState("");
   const [paymentError, setPaymentError] = useState("");
@@ -92,9 +96,10 @@ export default function POSPage() {
     const fetchData = async () => {
       try {
         // Fetch from server
-        const [settingsRes, productsRes] = await Promise.all([
+        const [settingsRes, productsRes, locationsRes] = await Promise.all([
           fetch("/api/settings").catch(() => null),
           fetch("/api/products").catch(() => null),
+          fetch("/api/locations").catch(() => null),
         ]);
 
         if (settingsRes?.ok) {
@@ -102,6 +107,17 @@ export default function POSPage() {
           setCurrency(data.currency || "GHS");
           setTaxRate(Number(data.taxRate) || 0);
           setShopName(data.name || "SwiftPOS");
+        }
+
+        if (locationsRes?.ok) {
+          const data = await locationsRes.json();
+          const shopList = data.shops || [];
+          setShops(shopList);
+          setSellingShopId((current) => {
+            if (current && shopList.some((shop: { id: string }) => shop.id === current)) return current;
+            const assigned = shopList.find((shop: { id: string }) => shop.id === session?.user?.storeId);
+            return assigned?.id || shopList[0]?.id || "";
+          });
         }
 
         if (productsRes?.ok) {
@@ -119,7 +135,7 @@ export default function POSPage() {
     };
 
     fetchData();
-  }, []);
+  }, [session?.user?.storeId]);
 
   // Offline background sync removed as we now use direct server communication
 
@@ -129,6 +145,14 @@ export default function POSPage() {
       barcodeInputRef.current?.focus();
     }
   }, [isPaymentModalOpen, showReceipt]);
+
+  useEffect(() => {
+    if (!sellingShopId) return;
+    if (previousShopRef.current && previousShopRef.current !== sellingShopId) {
+      setCart([]);
+    }
+    previousShopRef.current = sellingShopId;
+  }, [sellingShopId]);
 
   const categories = useMemo(() => {
     const names = new Set(products.map((product) => product.category?.name).filter(Boolean) as string[]);
@@ -168,8 +192,11 @@ export default function POSPage() {
     }
   };
 
-  const availableQty = (product: Product) =>
-    typeof product.shopQty === "number" ? product.shopQty : product.stockQty;
+  const availableQty = (product: Product) => {
+    const atShop = product.locations?.find((location) => location.id === sellingShopId);
+    if (atShop) return atShop.qty;
+    return typeof product.shopQty === "number" ? product.shopQty : product.stockQty;
+  };
 
   // Add to cart
   const addToCart = (product: Product) => {
@@ -248,7 +275,7 @@ export default function POSPage() {
       })),
       discount,
       payments,
-      storeId: session?.user?.storeId,
+      storeId: sellingShopId || session?.user?.storeId,
       userId: session?.user?.id,
       customerName,
       customerPhone,
@@ -740,6 +767,20 @@ export default function POSPage() {
                    {isOnline ? 'Online' : 'Offline'}
                  </span>
                </div>
+               {shops.length > 0 && (
+                 <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                   Selling from
+                   <select
+                     className="input h-9 w-auto"
+                     value={sellingShopId}
+                     onChange={(event) => setSellingShopId(event.target.value)}
+                   >
+                     {shops.map((shop) => (
+                       <option key={shop.id} value={shop.id}>{shop.name}</option>
+                     ))}
+                   </select>
+                 </label>
+               )}
             </div>
             {categories.length > 1 && (
               <div className="flex gap-2 overflow-x-auto pb-3">

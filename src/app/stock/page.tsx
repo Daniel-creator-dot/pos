@@ -17,6 +17,13 @@ import AuthenticatedLayout from "@/components/AuthenticatedLayout";
 import Modal from "@/components/Modal";
 import { ToastContainer, useToast } from "@/components/Toast";
 
+interface StockPlace {
+  id: string;
+  name: string;
+  kind: "STORE" | "WAREHOUSE";
+  qty: number;
+}
+
 interface Product {
   id: string;
   name: string;
@@ -26,6 +33,7 @@ interface Product {
   warehouseQty?: number;
   shopId?: string | null;
   warehouseId?: string | null;
+  locations?: StockPlace[];
   lowStockThreshold: number;
   category: { name: string } | null;
 }
@@ -44,13 +52,19 @@ interface StockMovement {
 }
 
 type EntryMode = "IN" | "OUT" | "ADJUSTMENT" | "TRANSFER";
-type Place = "shop" | "warehouse";
+
+interface CompanyPlace {
+  id: string;
+  name: string;
+  kind: "STORE" | "WAREHOUSE";
+}
 
 interface EntryState {
   mode: EntryMode;
   productId: string;
-  place: Place;
-  direction: "TO_SHOP" | "TO_WAREHOUSE";
+  locationId: string;
+  fromId: string;
+  toId: string;
   qty: string;
   reason: string;
 }
@@ -101,6 +115,7 @@ export default function StockPage() {
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
   const [entry, setEntry] = useState<EntryState | null>(null);
+  const [places, setPlaces] = useState<CompanyPlace[]>([]);
   const [formError, setFormError] = useState("");
 
   const canAdjust = ["admin", "superadmin", "manager", "storekeeper"].includes(
@@ -113,13 +128,18 @@ export default function StockPage() {
 
   const fetchData = async () => {
     try {
-      const [productsRes, movementsRes] = await Promise.all([
+      const [productsRes, movementsRes, locationsRes] = await Promise.all([
         fetch("/api/products"),
         fetch("/api/stock"),
+        fetch("/api/locations"),
       ]);
 
       if (productsRes.ok) setProducts(await productsRes.json());
       if (movementsRes.ok) setMovements(await movementsRes.json());
+      if (locationsRes.ok) {
+        const data = await locationsRes.json();
+        setPlaces([...(data.shops || []), ...(data.warehouses || [])]);
+      }
     } catch (error) {
       console.error("Failed to fetch data:", error);
     } finally {
@@ -130,8 +150,11 @@ export default function StockPage() {
   const shopQtyOf = (product: Product) =>
     typeof product.shopQty === "number" ? product.shopQty : product.stockQty;
   const warehouseQtyOf = (product: Product) => product.warehouseQty ?? 0;
-  const qtyAt = (product: Product, place: Place) =>
-    place === "shop" ? shopQtyOf(product) : warehouseQtyOf(product);
+  const qtyAt = (product: Product, locationId: string) =>
+    product.locations?.find((location) => location.id === locationId)?.qty ?? 0;
+  const shops = places.filter((place) => place.kind === "STORE");
+  const warehouses = places.filter((place) => place.kind === "WAREHOUSE");
+  const choicesFor = (mode: EntryMode) => (mode === "IN" ? warehouses : places);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -150,15 +173,16 @@ export default function StockPage() {
   const selected = products.find((product) => product.id === entry?.productId) || null;
 
   const openEntry = (mode: EntryMode, product?: Product) => {
-    const place: Place = mode === "IN" ? "warehouse" : "shop";
+    const locationId = (mode === "IN" ? warehouses[0]?.id : shops[0]?.id) || places[0]?.id || "";
     const starting =
-      mode === "ADJUSTMENT" && product ? String(qtyAt(product, place)) : "1";
+      mode === "ADJUSTMENT" && product && locationId ? String(qtyAt(product, locationId)) : "1";
     setFormError("");
     setEntry({
       mode,
       productId: product?.id || "",
-      place,
-      direction: "TO_SHOP",
+      locationId,
+      fromId: warehouses[0]?.id || places[0]?.id || "",
+      toId: shops[0]?.id || places[1]?.id || "",
       qty: starting,
       reason: "",
     });
@@ -167,16 +191,16 @@ export default function StockPage() {
   const chooseProduct = (product: Product) => {
     if (!entry) return;
     const starting =
-      entry.mode === "ADJUSTMENT" ? String(qtyAt(product, entry.place)) : entry.qty || "1";
+      entry.mode === "ADJUSTMENT" ? String(qtyAt(product, entry.locationId)) : entry.qty || "1";
     setFormError("");
     setEntry({ ...entry, productId: product.id, qty: starting });
   };
 
-  const choosePlace = (place: Place) => {
+  const chooseLocation = (locationId: string) => {
     if (!entry) return;
     const starting =
-      entry.mode === "ADJUSTMENT" && selected ? String(qtyAt(selected, place)) : entry.qty;
-    setEntry({ ...entry, place, qty: starting });
+      entry.mode === "ADJUSTMENT" && selected ? String(qtyAt(selected, locationId)) : entry.qty;
+    setEntry({ ...entry, locationId, qty: starting });
   };
 
   const bumpQty = (delta: number) => {
@@ -188,10 +212,8 @@ export default function StockPage() {
 
   const sourceQty = () => {
     if (!selected || !entry) return 0;
-    if (entry.mode === "TRANSFER") {
-      return entry.direction === "TO_SHOP" ? warehouseQtyOf(selected) : shopQtyOf(selected);
-    }
-    return qtyAt(selected, entry.place);
+    if (entry.mode === "TRANSFER") return qtyAt(selected, entry.fromId);
+    return qtyAt(selected, entry.locationId);
   };
 
   const submitEntry = async () => {
@@ -232,7 +254,8 @@ export default function StockPage() {
               body: JSON.stringify({
                 productId: selected.id,
                 qty,
-                direction: entry.direction,
+                fromStoreId: entry.fromId,
+                toStoreId: entry.toId,
               }),
             })
           : await fetch("/api/stock", {
@@ -243,8 +266,7 @@ export default function StockPage() {
                 type: entry.mode,
                 qty,
                 reason: entry.reason.trim() || null,
-                storeId:
-                  entry.place === "warehouse" ? selected.warehouseId : selected.shopId,
+                storeId: entry.locationId,
               }),
             });
       const data = await response.json().catch(() => ({}));
@@ -253,16 +275,13 @@ export default function StockPage() {
         return;
       }
 
-      const placeName = entry.place === "warehouse" ? "warehouse" : "shop";
-      if (entry.mode === "IN") success("Stock in", `Added ${qty} to the ${placeName}`);
-      else if (entry.mode === "OUT") success("Stock out", `Removed ${qty} from the ${placeName}`);
-      else if (entry.mode === "ADJUSTMENT") success("Count saved", `${selected.name} is now ${qty} in the ${placeName}`);
-      else success(
-        "Transfer saved",
-        entry.direction === "TO_SHOP"
-          ? `Moved ${qty} from the warehouse to the shop`
-          : `Moved ${qty} from the shop to the warehouse`
-      );
+      const placeName = places.find((place) => place.id === entry.locationId)?.name || "location";
+      const fromName = places.find((place) => place.id === entry.fromId)?.name || "source";
+      const toName = places.find((place) => place.id === entry.toId)?.name || "destination";
+      if (entry.mode === "IN") success("Stock in", `Added ${qty} to ${placeName}`);
+      else if (entry.mode === "OUT") success("Stock out", `Removed ${qty} from ${placeName}`);
+      else if (entry.mode === "ADJUSTMENT") success("Count saved", `${selected.name} is now ${qty} at ${placeName}`);
+      else success("Transfer saved", `Moved ${qty} from ${fromName} to ${toName}`);
       setEntry(null);
       await fetchData();
     } catch (error) {
@@ -292,31 +311,38 @@ export default function StockPage() {
         <header className="bg-white border-b border-gray-200 px-4 sm:px-6 py-4">
           <h1 className="text-2xl font-bold text-gray-900">Stock</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Receive into the warehouse, count it, move it to the shop, then sell it on the register.
+            Receive into any warehouse, then move stock to a shop before it can be sold.
           </p>
           <ol className="mt-3 flex flex-wrap gap-2 text-xs font-semibold">
-            {["1. Purchase", "2. Warehouse", "3. Shop floor", "4. Register"].map((step) => (
-              <li key={step} className="rounded-full bg-slate-100 text-slate-700 px-3 py-1">{step}</li>
+            {places.map((place) => (
+              <li key={place.id} className="rounded-full bg-slate-100 text-slate-700 px-3 py-1">
+                {place.kind === "STORE" ? "Shop" : "Warehouse"} · {place.name}
+              </li>
             ))}
           </ol>
         </header>
 
         <main className="p-4 sm:p-6 max-w-6xl mx-auto space-y-5">
-          <section className="grid grid-cols-2 gap-3">
-            <div className="rounded-2xl bg-slate-950 text-white p-4">
-              <div className="text-xs uppercase tracking-wide text-slate-400">Shop floor</div>
-              <div className="text-3xl font-bold mt-1">
-                {products.reduce((sum, product) => sum + shopQtyOf(product), 0)}
-              </div>
-              <div className="text-sm text-slate-300">pieces ready to sell</div>
-            </div>
-            <div className="rounded-2xl bg-amber-400 text-slate-950 p-4">
-              <div className="text-xs uppercase tracking-wide">Warehouse</div>
-              <div className="text-3xl font-bold mt-1">
-                {products.reduce((sum, product) => sum + warehouseQtyOf(product), 0)}
-              </div>
-              <div className="text-sm">pieces waiting to move</div>
-            </div>
+          <section className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+            {places.map((place) => {
+              const pieces = products.reduce(
+                (sum, product) => sum + (product.locations?.find((level) => level.id === place.id)?.qty ?? 0),
+                0
+              );
+              const shop = place.kind === "STORE";
+              return (
+                <div key={place.id} className={`rounded-2xl p-4 ${shop ? "bg-slate-950 text-white" : "bg-amber-400 text-slate-950"}`}>
+                  <div className={`text-xs uppercase tracking-wide ${shop ? "text-slate-400" : ""}`}>
+                    {shop ? "Shop" : "Warehouse"}
+                  </div>
+                  <div className="text-lg font-semibold mt-1">{place.name}</div>
+                  <div className="text-3xl font-bold mt-1">{pieces}</div>
+                  <div className={`text-sm ${shop ? "text-slate-300" : ""}`}>
+                    {shop ? "pieces ready to sell" : "pieces in storage"}
+                  </div>
+                </div>
+              );
+            })}
           </section>
 
           {canAdjust && (
@@ -388,9 +414,15 @@ export default function StockPage() {
                           {product.category?.name || "No category"}
                           {product.barcode ? ` · ${product.barcode}` : ""}
                         </p>
-                        <div className="flex gap-2 mt-3">
-                          <QtyPill label="Shop" qty={shopQtyOf(product)} low={low} />
-                          <QtyPill label="Warehouse" qty={warehouseQtyOf(product)} />
+                        <div className="flex gap-2 mt-3 flex-wrap">
+                          {places.map((place) => (
+                            <QtyPill
+                              key={place.id}
+                              label={place.name}
+                              qty={product.locations?.find((level) => level.id === place.id)?.qty ?? 0}
+                              low={place.kind === "STORE" && (product.locations?.find((level) => level.id === place.id)?.qty ?? 0) <= product.lowStockThreshold}
+                            />
+                          ))}
                         </div>
                       </div>
                       {canAdjust && (
@@ -482,34 +514,47 @@ export default function StockPage() {
                   </button>
 
                   {entry.mode === "TRANSFER" ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <Choice
-                        active={entry.direction === "TO_SHOP"}
-                        onClick={() => setEntry({ ...entry, direction: "TO_SHOP" })}
-                        title="Warehouse to shop"
-                        detail={`${warehouseQtyOf(selected)} in the warehouse`}
-                      />
-                      <Choice
-                        active={entry.direction === "TO_WAREHOUSE"}
-                        onClick={() => setEntry({ ...entry, direction: "TO_WAREHOUSE" })}
-                        title="Shop to warehouse"
-                        detail={`${shopQtyOf(selected)} on the shop floor`}
-                      />
+                    <div className="space-y-3">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">From</p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {places.map((place) => (
+                            <Choice
+                              key={place.id}
+                              active={entry.fromId === place.id}
+                              onClick={() => setEntry({ ...entry, fromId: place.id })}
+                              title={place.name}
+                              detail={`${qtyAt(selected, place.id)} now`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">To</p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {places.map((place) => (
+                            <Choice
+                              key={place.id}
+                              active={entry.toId === place.id}
+                              onClick={() => setEntry({ ...entry, toId: place.id })}
+                              title={place.name}
+                              detail={`${qtyAt(selected, place.id)} now`}
+                            />
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 gap-2">
-                      <Choice
-                        active={entry.place === "shop"}
-                        onClick={() => choosePlace("shop")}
-                        title="Shop"
-                        detail={`${shopQtyOf(selected)} now`}
-                      />
-                      <Choice
-                        active={entry.place === "warehouse"}
-                        onClick={() => choosePlace("warehouse")}
-                        title="Warehouse"
-                        detail={`${warehouseQtyOf(selected)} now`}
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {choicesFor(entry.mode).map((place) => (
+                        <Choice
+                          key={place.id}
+                          active={entry.locationId === place.id}
+                          onClick={() => chooseLocation(place.id)}
+                          title={place.name}
+                          detail={`${qtyAt(selected, place.id)} now`}
+                        />
+                      ))}
                     </div>
                   )}
 
@@ -669,7 +714,7 @@ function ProductPicker({
           >
             <div className="font-medium text-gray-900">{product.name}</div>
             <div className="text-sm text-gray-500">
-              Shop {shopQtyOf(product)} · Warehouse {warehouseQtyOf(product)}
+              Shops {shopQtyOf(product)} · Warehouses {warehouseQtyOf(product)}
             </div>
           </button>
         ))}
@@ -682,15 +727,15 @@ function confirmLabel(entry: EntryState) {
   if (entry.mode === "IN") return "Add stock";
   if (entry.mode === "OUT") return "Remove stock";
   if (entry.mode === "ADJUSTMENT") return "Save count";
-  return entry.direction === "TO_SHOP" ? "Move to shop" : "Move to warehouse";
+  return "Move stock";
 }
 
 function movementLabel(movement: StockMovement) {
-  const place = movement.store?.kind === "WAREHOUSE" ? "warehouse" : movement.store ? "shop" : "stock";
+  const place = movement.store?.name || (movement.store?.kind === "WAREHOUSE" ? "warehouse" : "shop");
   if (movement.reference?.startsWith("transfer:")) {
-    return movement.type === "OUT" ? `Moved out of the ${place}` : `Moved into the ${place}`;
+    return movement.type === "OUT" ? `Moved out of ${place}` : `Moved into ${place}`;
   }
-  if (movement.type === "IN") return `Stock in at the ${place}`;
-  if (movement.type === "OUT") return `Stock out at the ${place}`;
-  return `Count at the ${place}`;
+  if (movement.type === "IN") return `Stock in at ${place}`;
+  if (movement.type === "OUT") return `Stock out at ${place}`;
+  return `Count at ${place}`;
 }
