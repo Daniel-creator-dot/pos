@@ -133,15 +133,27 @@
   animation: slide-in-right 0.3s ease-out;
 }
 
-/* Print styles for receipts */
+/* Print styles for receipts and invoices */
 @media print {
   body * {
     visibility: hidden;
   }
-  .receipt-print, .receipt-print * {
+  body[data-print="invoice"] .invoice-print,
+  body[data-print="invoice"] .invoice-print * {
     visibility: visible;
   }
-  .receipt-print {
+  body[data-print="invoice"] .invoice-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    box-shadow: none;
+  }
+  body:not([data-print="invoice"]) .receipt-print,
+  body:not([data-print="invoice"]) .receipt-print * {
+    visibility: visible;
+  }
+  body:not([data-print="invoice"]) .receipt-print {
     position: absolute;
     left: 0;
     top: 0;

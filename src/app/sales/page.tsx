@@ -3,10 +3,12 @@
 import { useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
 import { endOfMonth, endOfWeek, format, startOfMonth, startOfWeek } from "date-fns";
-import { Search, Eye, Receipt, ArrowLeft, Package } from "lucide-react";
+import { Search, Eye, Receipt, ArrowLeft, Package, FileText } from "lucide-react";
 import Link from "next/link";
 import AuthenticatedLayout from "@/components/AuthenticatedLayout";
+import InvoiceSheet from "@/components/InvoiceSheet";
 import { formatCurrency } from "@/lib/currency";
+import { InvoiceDocument } from "@/lib/invoice";
 
 interface Sale {
   id: string;
@@ -38,6 +40,30 @@ interface Sale {
   }[];
   tax?: number;
   customer?: { id: string; name: string; phone: string | null } | null;
+  store?: { id: string; name: string } | null;
+}
+
+function saleInvoice(sale: Sale, currency: string): InvoiceDocument {
+  return {
+    shopName: sale.store?.name || "Shop",
+    number: sale.receiptNumber || sale.id,
+    issuedAt: sale.createdAt,
+    customerName: sale.customer?.name,
+    customerPhone: sale.customer?.phone,
+    lines: sale.saleItems.map((item) => ({
+      id: item.id,
+      name: item.product.name,
+      qty: item.qty,
+      unitPrice: item.unitPrice,
+      amount: item.subtotal,
+    })),
+    subtotal: sale.subtotal,
+    discountAmount: sale.subtotal * (Number(sale.discount) / 100),
+    discountPercent: Number(sale.discount) || 0,
+    tax: Number(sale.tax) || 0,
+    total: sale.total,
+    currency,
+  };
 }
 
 export default function SalesHistoryPage() {
@@ -50,6 +76,7 @@ export default function SalesHistoryPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [currency, setCurrency] = useState("GHS");
   const [receiptNotice, setReceiptNotice] = useState("");
+  const [invoiceSale, setInvoiceSale] = useState<Sale | null>(null);
 
   useEffect(() => {
     fetchSettings();
@@ -244,7 +271,11 @@ export default function SalesHistoryPage() {
                 </div>
               </div>
 
-              <div className="mt-6 flex justify-end">
+              <div className="mt-6 flex justify-end gap-2">
+                <button onClick={() => setInvoiceSale(selectedSale)} className="btn btn-secondary flex items-center gap-2">
+                  <FileText className="w-4 h-4" />
+                  Make invoice
+                </button>
                 <button onClick={() => window.print()} className="btn btn-primary flex items-center gap-2">
                   <Receipt className="w-4 h-4" />
                   Print Receipt
@@ -317,6 +348,9 @@ export default function SalesHistoryPage() {
           </div>
         </main>
       </div>
+      {invoiceSale && (
+        <InvoiceSheet invoice={saleInvoice(invoiceSale, currency)} onClose={() => setInvoiceSale(null)} />
+      )}
       </AuthenticatedLayout>
     );
   }
@@ -472,6 +506,15 @@ export default function SalesHistoryPage() {
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
+                              setInvoiceSale(sale);
+                            }}
+                            className="text-sm font-semibold text-slate-800 mr-3"
+                          >
+                            Make invoice
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setSelectedSale(sale);
                             }}
                             className="text-primary-600 hover:text-primary-900"
@@ -489,6 +532,9 @@ export default function SalesHistoryPage() {
         </div>
       </main>
     </div>
+    {invoiceSale && (
+      <InvoiceSheet invoice={saleInvoice(invoiceSale, currency)} onClose={() => setInvoiceSale(null)} />
+    )}
     </AuthenticatedLayout>
   );
 }

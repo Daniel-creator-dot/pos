@@ -337,6 +337,9 @@ export async function GET(request: Request) {
         customer: {
           select: { id: true, name: true, phone: true },
         },
+        store: {
+          select: { id: true, name: true },
+        },
       },
       orderBy: {
         createdAt: "desc",

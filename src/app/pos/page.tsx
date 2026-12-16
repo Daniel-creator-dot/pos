@@ -15,11 +15,14 @@ import {
   X,
   Check,
   Barcode,
+  FileText,
 } from "lucide-react";
 import { format } from "date-fns";
 import AuthenticatedLayout from "@/components/AuthenticatedLayout";
+import InvoiceSheet from "@/components/InvoiceSheet";
 import { formatCurrency } from "@/lib/currency";
 import { checkoutTotals } from "@/lib/checkout";
+import { InvoiceDocument } from "@/lib/invoice";
 
 interface Product {
   id: string;
@@ -74,6 +77,7 @@ export default function POSPage() {
   const [textOffers, setTextOffers] = useState(true);
   const [shops, setShops] = useState<{ id: string; name: string }[]>([]);
   const [sellingShopId, setSellingShopId] = useState("");
+  const [invoiceSource, setInvoiceSource] = useState<"cart" | "sale" | null>(null);
   const [shopName, setShopName] = useState("SwiftPOS");
   const [scanNotice, setScanNotice] = useState("");
   const [paymentError, setPaymentError] = useState("");
@@ -294,7 +298,8 @@ export default function POSPage() {
 
       if (response.ok) {
         setPaymentError("");
-        setLastSale({ ...result, customerName, customerPhone });
+        const shopLabel = shops.find((shop) => shop.id === sellingShopId)?.name || shopName;
+        setLastSale({ ...result, customerName, customerPhone, shopName: shopLabel });
         setShowReceipt(true);
         setIsPaymentModalOpen(false);
         setCart([]);
@@ -322,6 +327,50 @@ export default function POSPage() {
   const printReceipt = () => {
     window.print();
   };
+
+  const sellingShopName = shops.find((shop) => shop.id === sellingShopId)?.name || shopName;
+  const cartInvoice: InvoiceDocument = {
+    shopName: sellingShopName,
+    number: "Draft",
+    issuedAt: new Date().toISOString(),
+    customerName,
+    customerPhone,
+    lines: cart.map((item) => ({
+      id: item.product.id,
+      name: item.product.name,
+      qty: item.quantity,
+      unitPrice: item.product.price,
+      amount: item.product.price * item.quantity,
+    })),
+    subtotal,
+    discountAmount,
+    discountPercent: discount,
+    tax: taxAmount,
+    total,
+    currency,
+  };
+  const completedInvoice: InvoiceDocument | null = lastSale
+    ? {
+        shopName: lastSale.shopName || sellingShopName,
+        number: lastSale.receiptNumber || lastSale.id,
+        issuedAt: lastSale.createdAt,
+        customerName: lastSale.customerName || lastSale.customer?.name,
+        customerPhone: lastSale.customerPhone || lastSale.customer?.phone,
+        lines: (lastSale.saleItems || []).map((item: { id: string; qty: number; unitPrice: number; subtotal: number; product: { name: string } }) => ({
+          id: item.id,
+          name: item.product.name,
+          qty: item.qty,
+          unitPrice: item.unitPrice,
+          amount: item.subtotal,
+        })),
+        subtotal: lastSale.subtotal,
+        discountAmount: lastSale.subtotal * (Number(lastSale.discount) / 100),
+        discountPercent: Number(lastSale.discount) || 0,
+        tax: Number(lastSale.tax) || 0,
+        total: lastSale.total,
+        currency,
+      }
+    : null;
 
   if (loading) {
     return (
@@ -443,6 +492,13 @@ export default function POSPage() {
                 >
                   <Printer className="w-4 h-4" />
                   Print
+                </button>
+                <button
+                  onClick={() => setInvoiceSource("sale")}
+                  className="btn btn-secondary flex-1 flex items-center justify-center gap-2"
+                >
+                  <FileText className="w-4 h-4" />
+                  Make invoice
                 </button>
                 <button
                   onClick={() => {
@@ -974,6 +1030,15 @@ export default function POSPage() {
             </div>
 
             <button
+              type="button"
+              onClick={() => setInvoiceSource("cart")}
+              disabled={cart.length === 0}
+              className="btn btn-secondary w-full h-11"
+            >
+              <FileText className="w-4 h-4 mr-2" />
+              Make invoice
+            </button>
+            <button
               onClick={() => {
                 setAddingPaymentMethod(null);
                 setPaymentAmountInput("");
@@ -993,6 +1058,19 @@ export default function POSPage() {
         </div>
     </div>
     </div>
+    {invoiceSource === "cart" && (
+      <InvoiceSheet
+        invoice={cartInvoice}
+        onClose={() => setInvoiceSource(null)}
+        onCustomerChange={(name, phone) => {
+          setCustomerName(name);
+          setCustomerPhone(phone);
+        }}
+      />
+    )}
+    {invoiceSource === "sale" && completedInvoice && (
+      <InvoiceSheet invoice={completedInvoice} onClose={() => setInvoiceSource(null)} />
+    )}
     </AuthenticatedLayout>
   );
 }
